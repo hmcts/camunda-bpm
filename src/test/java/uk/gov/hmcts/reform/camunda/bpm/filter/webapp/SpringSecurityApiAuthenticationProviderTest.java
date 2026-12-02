@@ -15,6 +15,8 @@ import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
@@ -30,6 +32,7 @@ import uk.gov.hmcts.reform.camunda.bpm.CamundaApplication;
 import uk.gov.hmcts.reform.camunda.bpm.filter.SpringSecurityApiAuthenticationProvider;
 
 import java.util.Arrays;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -69,6 +72,9 @@ public class SpringSecurityApiAuthenticationProviderTest {
 
     @Autowired
     private AuthorizationService authorizationService;
+
+    @Autowired
+    private ConfigurableEnvironment environment;
 
     @MockBean
     private ServiceAuthorisationApi serviceAuthorisationApi;
@@ -113,6 +119,27 @@ public class SpringSecurityApiAuthenticationProviderTest {
         AuthenticationResult result = new SpringSecurityApiAuthenticationProvider().extractAuthenticatedUser(request,
             processEngine);
         assertThat(result.isAuthenticated()).isTrue();
+    }
+
+    @Test
+    public void shouldOnlyAuthenticateTheConfiguredRehearsalService() {
+        String sourceName = "rehearsal-api-test";
+        environment.getPropertySources().addFirst(new MapPropertySource(
+            sourceName, Map.of("camunda.api.auth.allowed-service", "cmc-claim-store")
+        ));
+        try {
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            request.addHeader(ServiceAuthFilter.AUTHORISATION, TOKEN);
+            SpringSecurityApiAuthenticationProvider provider = new SpringSecurityApiAuthenticationProvider();
+
+            when(authTokenValidator.getServiceName(anyString())).thenReturn("probate-service");
+            assertThat(provider.extractAuthenticatedUser(request, processEngine).isAuthenticated()).isFalse();
+
+            when(authTokenValidator.getServiceName(anyString())).thenReturn("cmc-claim-store");
+            assertThat(provider.extractAuthenticatedUser(request, processEngine).isAuthenticated()).isTrue();
+        } finally {
+            environment.getPropertySources().remove(sourceName);
+        }
     }
 
     @Test

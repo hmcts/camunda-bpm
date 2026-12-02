@@ -62,6 +62,31 @@ Set `CAMUNDA_FRESH_PROVISIONER_PASSWORD` and `CAMUNDA_FRESH_ENTRA_STATE` as envi
 
 The workflow attempts to uninstall the temporary releases even if a check fails, then drops only the database created for that run. If uninstall fails, it leaves the database in place and reports the run's resource names for operator cleanup. After a runner interruption, use those names to check for leftovers.
 
+## Camunda recovery rehearsal
+
+Use **Actions → Camunda Recovery Rehearsal → Run workflow** on the default branch and enter a UTC restore point for the approved non-production source. This separate workflow keeps the private PostgreSQL copy and the rehearsal Helm releases available for inspection. It rejects unauthenticated API calls, uses a dedicated S2S identity, and keeps automatic job execution off on both deployments. It executes only the synthetic workflow's timer by job ID (`TARGETED_TIMER`), not the restored job queue. The Cockpit ingress uses HMCTS Entra sign-in and allows only GET and HEAD requests outside `/engine-rest`, so some Cockpit functionality may be unavailable. Use **Camunda Environment Smoke** for routine workflow execution rather than writing to restored data.
+
+PlatOps must provision and verify the boundary before enabling the workflow:
+
+- Protect the `camunda-recovery-rehearsal` GitHub environment with default-branch restrictions and reviewers. Configure `CAMUNDA_REHEARSAL_RUNNER` as a repository runner label. Scope the runner's Azure OIDC identity to the approved source backup, dedicated target resource group, and required networking reads and joins. Scope its Kubernetes permissions to `camunda-rehearsal`.
+- Create and enforce `rehearsal-default-deny` and `rehearsal-allowed-traffic` NetworkPolicies in `camunda-rehearsal`. Reserve private TLS ingresses reachable only by the runner and approved operators or reviewers. Restrict PostgreSQL subnet access to the rehearsal workloads and approved operators; block the original database and live integrations from the rehearsal namespace. The script checks prerequisite policies and the restored server's network placement, not end-to-end enforcement of those rules.
+- Register a dedicated Entra client with the rehearsal Cockpit callback (`/login/oauth2/code/azure`) and require user assignment for approved reviewers. Create a dedicated service identity named `camunda_rehearsal_*` in the rehearsal S2S service. Don't reuse production credentials.
+- Use a private, approved non-production source with the Camunda schema in `camunda.public`. The restore retains source roles, so the enforced network boundary remains necessary. The script rotates the restored administrator password and creates a separate `camunda_rehearsal` database login, with data access but no schema migration privileges. The restore fails if the source administrator cannot grant the required table privileges.
+
+Set these GitHub environment variables (all names use the `CAMUNDA_REHEARSAL_` prefix):
+
+| Suffixes | Value |
+|---|---|
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `SUBSCRIPTION_ID` | Azure OIDC identity and destination subscription. |
+| `SOURCE_ID`, `RESOURCE_GROUP`, `SUBNET_ID`, `DNS_ZONE_ID` | Approved private source ID, dedicated rehearsal resource group, delegated PostgreSQL subnet with an NSG, and private DNS zone ID. |
+| `KUBE_CONTEXT`, `IMAGE` | Approved runner context and compatible Camunda image digest **built with the rehearsal access restrictions in this repo**. |
+| `API_URL`, `COCKPIT_URL`, `COCKPIT_READY_SELECTOR` | Distinct private HTTPS ingress URLs and a selector for authenticated Cockpit. |
+| `S2S_URL`, `S2S_SERVICE` | Rehearsal service-auth endpoint and dedicated identity. |
+
+Set the environment secrets `CAMUNDA_REHEARSAL_SERVICE_AUTHORIZATION`, `CAMUNDA_REHEARSAL_ENTRA_STATE`, and `CAMUNDA_REHEARSAL_DB_PASSWORD`. Provide the same database password and the Entra application's `openid-client-id` and `openid-client-secret` in the namespace's `camunda-rehearsal-runtime` Secret, using `database-password` for the database key. The runner also needs Azure CLI, `jq`, `kubectl`, Helm with chart registry access, and `psql` with the PostgreSQL server's trusted CA.
+
+When finished, a PlatOps operator removes the two Helm releases, then deletes the **restored** server identified in the Actions summary. A failed run can leave resources for inspection; it does not change or delete the source.
+
 ## Onboard a new team/ tenant
 
 - One off configuration is needed by teams to add tenant to Camunda. See [example PR](https://github.com/hmcts/camunda-bpm/pull/403)

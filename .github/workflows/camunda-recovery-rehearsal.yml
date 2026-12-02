@@ -1,0 +1,67 @@
+name: Camunda Recovery Rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      restore_time:
+        description: UTC point to restore (YYYY-MM-DDTHH:MM:SSZ)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: camunda-recovery-rehearsal
+
+jobs:
+  rehearsal:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: camunda-recovery-rehearsal
+    runs-on: ${{ vars.CAMUNDA_REHEARSAL_RUNNER }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: .github/camunda-smoke
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install smoke test dependencies
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.CAMUNDA_REHEARSAL_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.CAMUNDA_REHEARSAL_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.CAMUNDA_REHEARSAL_SUBSCRIPTION_ID }}
+      - name: Restore and deploy inside the rehearsal boundary
+        env:
+          RESTORE_TIME: ${{ inputs.restore_time }}
+          SOURCE_ID: ${{ vars.CAMUNDA_REHEARSAL_SOURCE_ID }}
+          RESOURCE_GROUP: ${{ vars.CAMUNDA_REHEARSAL_RESOURCE_GROUP }}
+          SUBNET_ID: ${{ vars.CAMUNDA_REHEARSAL_SUBNET_ID }}
+          DNS_ZONE_ID: ${{ vars.CAMUNDA_REHEARSAL_DNS_ZONE_ID }}
+          KUBE_CONTEXT: ${{ vars.CAMUNDA_REHEARSAL_KUBE_CONTEXT }}
+          CAMUNDA_IMAGE: ${{ vars.CAMUNDA_REHEARSAL_IMAGE }}
+          API_URL: ${{ vars.CAMUNDA_REHEARSAL_API_URL }}
+          COCKPIT_URL: ${{ vars.CAMUNDA_REHEARSAL_COCKPIT_URL }}
+          S2S_URL: ${{ vars.CAMUNDA_REHEARSAL_S2S_URL }}
+          S2S_SERVICE: ${{ vars.CAMUNDA_REHEARSAL_S2S_SERVICE }}
+          APP_DB_PASSWORD: ${{ secrets.CAMUNDA_REHEARSAL_DB_PASSWORD }}
+        run: bash recovery.sh
+      - name: Run synthetic workflow without acquiring restored jobs
+        env:
+          API_URL: ${{ vars.CAMUNDA_REHEARSAL_API_URL }}
+          COCKPIT_URL: ${{ vars.CAMUNDA_REHEARSAL_COCKPIT_URL }}
+          COCKPIT_READY_SELECTOR: ${{ vars.CAMUNDA_REHEARSAL_COCKPIT_READY_SELECTOR }}
+          SERVICE_AUTHORIZATION: ${{ secrets.CAMUNDA_REHEARSAL_SERVICE_AUTHORIZATION }}
+          ENTRA_STATE: ${{ secrets.CAMUNDA_REHEARSAL_ENTRA_STATE }}
+          DEPLOY_FRESH: 'true'
+          RECOVERY_REHEARSAL: 'true'
+          SMOKE_TENANT: rehearsal-smoke
+        run: node smoke.mjs

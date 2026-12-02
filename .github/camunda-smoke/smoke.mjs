@@ -71,6 +71,7 @@ async function request(path, { method = 'GET', status = 200, json, form, auth = 
 }
 
 const rest = '/engine-rest';
+const rehearsal = env.RECOVERY_REHEARSAL === 'true';
 const param = encodeURIComponent;
 let deploymentId;
 let definitionId;
@@ -134,6 +135,7 @@ await check('UI_COCKPIT', async () => {
 
 try {
   const deployed = await check('BPMN_DEPLOYMENT', healthy ? async () => {
+    if (rehearsal) await request(`${rest}/deployment`, { auth: false, status: 401 });
     const fixture = await readFile(new URL('./workflow.bpmn', import.meta.url), 'utf8');
     const bpmn = fixture.replace('SMOKE_PROCESS_KEY', processKey).replace('SMOKE_MESSAGE_NAME', runId);
     const form = new FormData();
@@ -171,7 +173,13 @@ try {
     });
   } : null);
 
-  await check('JOB_EXECUTOR', started ? async () => {
+  await check(rehearsal ? 'TARGETED_TIMER' : 'JOB_EXECUTOR', started ? async () => {
+    if (rehearsal) {
+      const jobs = await request(`${rest}/job?processInstanceId=${param(instanceId)}&timers=true`);
+      assert(jobs.length === 1 && jobs[0].processInstanceId === instanceId && jobs[0].id,
+        'Expected exactly one timer for the synthetic instance');
+      await request(`${rest}/job/${param(jobs[0].id)}/execute`, { method: 'POST', status: 204 });
+    }
     const deadline = Date.now() + 90_000;
     do {
       const instance = await request(`${rest}/history/process-instance/${param(instanceId)}`);

@@ -34,6 +34,12 @@ public class SpringSecurityApiAuthenticationProvider extends SpringSecurityBaseA
             AuthTokenValidator authTokenValidator = SpringContext.getAppContext().getBean(AuthTokenValidator.class);
             String bearerToken = extractBearerToken(request);
             String serviceName = authTokenValidator.getServiceName(bearerToken);
+            String allowedService = SpringContext.getAppContext().getEnvironment()
+                .getProperty("camunda.api.auth.allowed-service", "");
+            if (!allowedService.isEmpty() && !allowedService.equals(serviceName)) {
+                LOG.warn("Service is not authorised for this Camunda API");
+                return AuthenticationResult.unsuccessful();
+            }
             configProperties = SpringContext.getAppContext().getBean(ConfigProperties.class);
             AuthenticationResult authenticationResult = new AuthenticationResult(
                 serviceName,

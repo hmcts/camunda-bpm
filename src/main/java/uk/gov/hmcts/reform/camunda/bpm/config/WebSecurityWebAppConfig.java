@@ -2,12 +2,14 @@ package uk.gov.hmcts.reform.camunda.bpm.config;
 
 import org.camunda.bpm.webapp.impl.security.auth.ContainerBasedAuthenticationFilter;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
@@ -15,6 +17,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.MvcRequestMatcher;
+import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.web.servlet.handler.HandlerMappingIntrospector;
 
 import java.util.Collections;
@@ -43,10 +46,24 @@ public class WebSecurityWebAppConfig {
     @Bean
     @SuppressWarnings("java:S4502")
     @Order(1)
-    public SecurityFilterChain webFilterChain(HttpSecurity http, MvcRequestMatcher.Builder mvc) throws Exception {
+    public SecurityFilterChain webFilterChain(
+        HttpSecurity http, @Value("${camunda.ui.inspection-only:false}") boolean inspectionOnly
+    ) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
-            .authorizeHttpRequests(requests -> requests.anyRequest().authenticated())
+            .authorizeHttpRequests(requests -> {
+                if (inspectionOnly) {
+                    // Keep routine workflow execution in the smoke environment, not on restored data.
+                    requests.requestMatchers(
+                        RegexRequestMatcher.regexMatcher("/engine-rest(?:/[^?]*)?(?:\\?.*)?")
+                    ).denyAll()
+                        .requestMatchers(HttpMethod.GET).authenticated()
+                        .requestMatchers(HttpMethod.HEAD).authenticated()
+                        .anyRequest().denyAll();
+                } else {
+                    requests.anyRequest().authenticated();
+                }
+            })
             .oauth2Login(oauth2 -> oauth2
                     .clientRegistrationRepository(this.clientRegistrationRepository)
                     .authorizedClientRepository(this.authorizedClientRepository)
