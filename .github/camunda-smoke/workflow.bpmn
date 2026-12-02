@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+                  id="SmokeDefinitions" targetNamespace="https://hmcts.net/camunda/smoke">
+  <bpmn:message id="ResumeMessage" name="SMOKE_MESSAGE_NAME" />
+  <bpmn:process id="SMOKE_PROCESS_KEY" isExecutable="true" camunda:historyTimeToLive="P1D">
+    <bpmn:startEvent id="Start" />
+    <bpmn:intermediateCatchEvent id="WaitForMessage">
+      <bpmn:messageEventDefinition messageRef="ResumeMessage" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="WaitForTimer">
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration>PT3S</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="End" />
+    <bpmn:sequenceFlow id="StartToMessage" sourceRef="Start" targetRef="WaitForMessage" />
+    <bpmn:sequenceFlow id="MessageToTimer" sourceRef="WaitForMessage" targetRef="WaitForTimer" />
+    <bpmn:sequenceFlow id="TimerToEnd" sourceRef="WaitForTimer" targetRef="End" />
+  </bpmn:process>
+</bpmn:definitions>

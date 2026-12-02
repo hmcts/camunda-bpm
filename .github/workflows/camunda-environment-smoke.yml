@@ -1,0 +1,95 @@
+name: Camunda Environment Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Approved non-production GitHub environment
+        type: environment
+        required: true
+      api_url:
+        description: Camunda backend base URL (before /engine-rest)
+        type: string
+      cockpit_url:
+        description: Full Camunda Cockpit URL
+        type: string
+      deploy_fresh:
+        description: Deploy temporary Camunda releases with a new database
+        type: boolean
+        default: false
+      postgres_host:
+        description: Approved PostgreSQL hostname (fresh mode only)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: ${{ inputs.target }}
+    concurrency: camunda-smoke-${{ inputs.target }}
+    runs-on: ${{ vars.CAMUNDA_SMOKE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      POSTGRES_HOST: ${{ inputs.postgres_host }}
+      APPROVED_POSTGRES_HOST: ${{ vars.CAMUNDA_FRESH_POSTGRES_HOST }}
+      FRESH_API_URL: ${{ vars.CAMUNDA_FRESH_API_URL }}
+      FRESH_COCKPIT_URL: ${{ vars.CAMUNDA_FRESH_COCKPIT_URL }}
+      SMOKE_NAMESPACE: ${{ vars.CAMUNDA_FRESH_NAMESPACE }}
+      KUBE_CONTEXT: ${{ vars.CAMUNDA_FRESH_KUBE_CONTEXT }}
+      PLATFORM_ENV: ${{ vars.CAMUNDA_FRESH_PLATFORM_ENV }}
+      CAMUNDA_IMAGE: ${{ vars.CAMUNDA_FRESH_IMAGE }}
+      S2S_URL: ${{ vars.CAMUNDA_FRESH_S2S_URL }}
+      PGUSER: ${{ vars.CAMUNDA_FRESH_PROVISIONER }}
+      APP_DB_USER: ${{ vars.CAMUNDA_FRESH_DB_USER }}
+    defaults:
+      run:
+        working-directory: .github/camunda-smoke
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate approved target
+        if: ${{ !inputs.deploy_fresh }}
+        env:
+          API_URL: ${{ inputs.api_url }}
+          COCKPIT_URL: ${{ inputs.cockpit_url }}
+          APPROVED_API_URL: ${{ vars.CAMUNDA_API_URL }}
+          APPROVED_COCKPIT_URL: ${{ vars.CAMUNDA_COCKPIT_URL }}
+        run: |
+          if [[ -z "$API_URL" || -z "$COCKPIT_URL" ||
+                "$API_URL" != "$APPROVED_API_URL" || "$COCKPIT_URL" != "$APPROVED_COCKPIT_URL" ]]; then
+            echo "::error title=TARGET_CONFIGURATION::Inputs must match the approved endpoints for this environment."
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install smoke test dependencies
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - name: Provision temporary Camunda
+        if: ${{ inputs.deploy_fresh }}
+        id: fresh
+        env:
+          PGPASSWORD: ${{ secrets.CAMUNDA_FRESH_PROVISIONER_PASSWORD }}
+        run: bash fresh.sh provision
+      - name: Run smoke checks
+        env:
+          API_URL: ${{ inputs.deploy_fresh && vars.CAMUNDA_FRESH_API_URL || inputs.api_url }}
+          COCKPIT_URL: ${{ inputs.deploy_fresh && vars.CAMUNDA_FRESH_COCKPIT_URL || inputs.cockpit_url }}
+          DEPLOY_FRESH: ${{ inputs.deploy_fresh }}
+          COCKPIT_READY_SELECTOR: ${{ vars.CAMUNDA_COCKPIT_READY_SELECTOR }}
+          SMOKE_TENANT: ${{ vars.CAMUNDA_SMOKE_TENANT }}
+          SERVICE_AUTHORIZATION: ${{ secrets.CAMUNDA_SERVICE_AUTHORIZATION }}
+          COCKPIT_STATE: ${{ secrets.CAMUNDA_COCKPIT_STATE }}
+          ENTRA_STATE: ${{ secrets.CAMUNDA_FRESH_ENTRA_STATE }}
+        run: node smoke.mjs
+      - name: Remove temporary releases and database
+        if: ${{ always() && inputs.deploy_fresh && steps.fresh.outputs.state != '' }}
+        env:
+          PGPASSWORD: ${{ secrets.CAMUNDA_FRESH_PROVISIONER_PASSWORD }}
+          FRESH_STATE: ${{ steps.fresh.outputs.state }}
+        run: bash fresh.sh cleanup

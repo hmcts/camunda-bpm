@@ -22,6 +22,46 @@ LEFT JOIN ACT_GE_BYTEARRAY resource ON resource.DEPLOYMENT_ID_ = deployment.ID_
 WHERE deployment.NAME_ LIKE 'camunda-bpmn-test-%';
 ```
 
+## Camunda environment smoke test
+
+In GitHub, go to **Actions → Camunda Environment Smoke → Run workflow** on the default branch and select an approved non-production GitHub environment.
+
+- **Deploy temporary Camunda releases off (default):** enter the existing Camunda API base URL (without `/engine-rest`) and the full Cockpit URL.
+- **Deploy temporary Camunda releases on:** enter the approved PostgreSQL hostname. Leave the API and Cockpit inputs blank; this mode uses the dedicated ingress URLs from the GitHub environment. It creates a new, empty `camunda_smoke_*` database and two temporary Helm releases. It does not restore or use an existing database or run a direct PostgreSQL version check.
+
+This workflow only runs on demand. It is not a PR check and cannot block merging. It reports `APP_HEALTH`, `UI_COCKPIT`, `BPMN_DEPLOYMENT`, `WORKFLOW_EXECUTION`, `JOB_EXECUTOR`, and `CLEANUP` in the job summary. It writes and removes one uniquely named synthetic deployment, which waits for a message and then a timer. It does not run Civil workflows.
+
+Platform setup for each approved target:
+
+| GitHub environment variables | Value |
+| --- | --- |
+| `CAMUNDA_API_URL`, `CAMUNDA_COCKPIT_URL` | Approved endpoints. Dispatch inputs must match these exactly before credentials are used. |
+| `CAMUNDA_COCKPIT_READY_SELECTOR` | Playwright selector for a visible element unique to authenticated Cockpit, not the login page. |
+| `CAMUNDA_SMOKE_TENANT` | Optional Camunda tenant the service account can deploy and start workflows in. |
+
+Set the optional **repository variable** `CAMUNDA_SMOKE_RUNNER` to an approved Linux runner label if the targets are private. The runner needs access to both HTTPS URLs and must support installing Chromium dependencies. Existing mode does not require runner access to PostgreSQL.
+
+Set these **environment secrets**, not dispatch inputs:
+
+- `CAMUNDA_SERVICE_AUTHORIZATION`: a valid `ServiceAuthorization` token, not the S2S signing secret. Refresh it before the run; it must stay valid through cleanup. The service account needs deployment, process execution, history-read, and cleanup permissions.
+- `CAMUNDA_COCKPIT_STATE`: Playwright `storageState` JSON from an authenticated dedicated test account. Refresh it if the session expires. Never commit the state file.
+
+### Fresh mode platform setup
+
+Use a protected GitHub environment restricted to the default branch. Provision an isolated `camunda-smoke` namespace (or `camunda-smoke-*`) in non-production. Scope the runner's Kubernetes access to this namespace. Allow only the approved service-auth, identity, registry and database traffic needed for the run, and keep live workers and live integrations out. Reserve two distinct HTTPS DNS names for the test ingress, with TLS and no other release using them. The runner needs Helm, registry access for the Java chart and a PostgreSQL client that supports `sslrootcert=system`, or a trusted CA file configured via `PGSSLROOTCERT`.
+
+| GitHub environment variables | Value |
+| --- | --- |
+| `CAMUNDA_FRESH_NAMESPACE`, `CAMUNDA_FRESH_KUBE_CONTEXT`, `CAMUNDA_FRESH_PLATFORM_ENV` | Approved smoke namespace, preconfigured runner kubeconfig context, and non-production platform environment. |
+| `CAMUNDA_FRESH_API_URL`, `CAMUNDA_FRESH_COCKPIT_URL` | Dedicated HTTPS API base and full Cockpit URLs. In Entra, register the Cockpit origin plus `/login/oauth2/code/azure` as the callback for the dedicated test client. |
+| `CAMUNDA_FRESH_POSTGRES_HOST` | Approved PostgreSQL hostname; the dispatch input must match exactly. |
+| `CAMUNDA_FRESH_PROVISIONER`, `CAMUNDA_FRESH_DB_USER` | Separate PostgreSQL logins. The provisioner needs `CREATEDB` and the ability to assign ownership to, manage access for, and drop databases owned by the smoke app role. The app role should not have `CREATEDB` or access to existing application databases. |
+| `CAMUNDA_FRESH_IMAGE`, `CAMUNDA_FRESH_S2S_URL` | Approved Camunda image pinned by digest, compatible with the target PostgreSQL version, and the non-production service-auth URL. |
+
+Set `CAMUNDA_FRESH_PROVISIONER_PASSWORD` and `CAMUNDA_FRESH_ENTRA_STATE` as environment secrets. The latter is a Playwright storage state with a valid **Entra test-account session**, not an existing Camunda session: the new UI runs the repository's `springauth` login and creates its own session. An interactive sign-in or MFA challenge will fail the UI check; it is not bypassed. Supply the `database-password`, `admin-password`, `openid-client-id` and `openid-client-secret` keys in the namespace's `camunda-smoke-runtime` Kubernetes Secret. The API still uses the normal `ServiceAuthorization` token.
+
+The workflow attempts to uninstall the temporary releases even if a check fails, then drops only the database created for that run. If uninstall fails, it leaves the database in place and reports the run's resource names for operator cleanup. After a runner interruption, use those names to check for leftovers.
+
 ## Onboard a new team/ tenant
 
 - One off configuration is needed by teams to add tenant to Camunda. See [example PR](https://github.com/hmcts/camunda-bpm/pull/403)
