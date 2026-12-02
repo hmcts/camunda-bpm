@@ -47,11 +47,12 @@ jobs:
           SUBNET_ID: ${{ vars.CAMUNDA_REHEARSAL_SUBNET_ID }}
           DNS_ZONE_ID: ${{ vars.CAMUNDA_REHEARSAL_DNS_ZONE_ID }}
           KUBE_CONTEXT: ${{ vars.CAMUNDA_REHEARSAL_KUBE_CONTEXT }}
+          PREVIEW_VNET_ID: ${{ vars.CAMUNDA_REHEARSAL_PREVIEW_VNET_ID }}
+          AKS_ID: ${{ vars.CAMUNDA_REHEARSAL_AKS_ID }}
+          INGRESS_CLASS: ${{ vars.CAMUNDA_REHEARSAL_INGRESS_CLASS }}
           CAMUNDA_IMAGE: ${{ vars.CAMUNDA_REHEARSAL_IMAGE }}
           API_URL: ${{ vars.CAMUNDA_REHEARSAL_API_URL }}
           COCKPIT_URL: ${{ vars.CAMUNDA_REHEARSAL_COCKPIT_URL }}
-          S2S_URL: ${{ vars.CAMUNDA_REHEARSAL_S2S_URL }}
-          S2S_SERVICE: ${{ vars.CAMUNDA_REHEARSAL_S2S_SERVICE }}
           APP_DB_PASSWORD: ${{ secrets.CAMUNDA_REHEARSAL_DB_PASSWORD }}
         run: bash recovery.sh
       - name: Run synthetic workflow without acquiring restored jobs
@@ -59,9 +60,7 @@ jobs:
           API_URL: ${{ vars.CAMUNDA_REHEARSAL_API_URL }}
           COCKPIT_URL: ${{ vars.CAMUNDA_REHEARSAL_COCKPIT_URL }}
           COCKPIT_READY_SELECTOR: ${{ vars.CAMUNDA_REHEARSAL_COCKPIT_READY_SELECTOR }}
-          SERVICE_AUTHORIZATION: ${{ secrets.CAMUNDA_REHEARSAL_SERVICE_AUTHORIZATION }}
-          ENTRA_STATE: ${{ secrets.CAMUNDA_REHEARSAL_ENTRA_STATE }}
-          DEPLOY_FRESH: 'true'
+          OPERATOR_PASSWORD: ${{ secrets.CAMUNDA_REHEARSAL_OPERATOR_PASSWORD }}
+          REVIEWER_PASSWORD: ${{ secrets.CAMUNDA_REHEARSAL_REVIEWER_PASSWORD }}
           RECOVERY_REHEARSAL: 'true'
-          SMOKE_TENANT: rehearsal-smoke
         run: node smoke.mjs

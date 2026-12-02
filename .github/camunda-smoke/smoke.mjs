@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
 const { env } = process;
+const rehearsal = env.RECOVERY_REHEARSAL === 'true';
 const runId = randomUUID();
 const deploymentName = `camunda-smoke-${runId}`;
 const processKey = `Smoke_${runId.replaceAll('-', '')}`;
@@ -50,7 +51,11 @@ console.log(`Smoke deployment: ${deploymentName}`);
 
 async function request(path, { method = 'GET', status = 200, json, form, auth = true } = {}) {
   const headers = { Accept: 'application/json' };
-  if (auth) headers.ServiceAuthorization = required('SERVICE_AUTHORIZATION');
+  if (auth && rehearsal) {
+    headers.Authorization = `Basic ${Buffer.from(`rehearsal-smoke-operator:${required('OPERATOR_PASSWORD')}`).toString('base64')}`;
+  } else if (auth) {
+    headers.ServiceAuthorization = required('SERVICE_AUTHORIZATION');
+  }
   if (json !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(`${api}${path}`, {
     method,
@@ -71,7 +76,6 @@ async function request(path, { method = 'GET', status = 200, json, form, auth = 
 }
 
 const rest = '/engine-rest';
-const rehearsal = env.RECOVERY_REHEARSAL === 'true';
 const param = encodeURIComponent;
 let deploymentId;
 let definitionId;
@@ -87,21 +91,29 @@ const healthy = await check('APP_HEALTH', async () => {
 });
 
 await check('UI_COCKPIT', async () => {
-  const sessionVariable = env.DEPLOY_FRESH === 'true' ? 'ENTRA_STATE' : 'COCKPIT_STATE';
-  const session = required(sessionVariable);
-  let storageState;
-  try {
-    storageState = JSON.parse(session);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new Error(`${sessionVariable} is not valid Playwright storage-state JSON`);
+  const options = {};
+  if (rehearsal) {
+    options.httpCredentials = {
+      username: 'rehearsal-reviewer',
+      password: required('REVIEWER_PASSWORD'),
+      origin: cockpit.origin,
+    };
+  } else {
+    const sessionVariable = env.DEPLOY_FRESH === 'true' ? 'ENTRA_STATE' : 'COCKPIT_STATE';
+    const session = required(sessionVariable);
+    try {
+      options.storageState = JSON.parse(session);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new Error(`${sessionVariable} is not valid Playwright storage-state JSON`);
+    }
+    assert(Array.isArray(options.storageState?.cookies) && Array.isArray(options.storageState?.origins),
+      `${sessionVariable} must contain Playwright cookies and origins`);
   }
-  assert(Array.isArray(storageState?.cookies) && Array.isArray(storageState?.origins),
-    `${sessionVariable} must contain Playwright cookies and origins`);
   const selector = required('COCKPIT_READY_SELECTOR');
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ storageState });
+    const page = await browser.newPage(options);
     const response = await page.goto(cockpit.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     const ready = page.locator(selector).first();
     if (env.DEPLOY_FRESH === 'true') {
@@ -128,6 +140,13 @@ await check('UI_COCKPIT', async () => {
       throw new Error('Authenticated Cockpit marker did not appear; check the session and selector');
     }
     assert(new URL(page.url()).origin === cockpit.origin, 'Cockpit navigated away from the approved origin');
+    if (rehearsal) {
+      const forbidden = await page.request.post(new URL('/app/cockpit/default/__inspection_probe__', cockpit).href, {
+        maxRedirects: 0,
+        timeout: 15_000,
+      });
+      assert(forbidden.status() === 403, 'Rehearsal Cockpit did not block a write request');
+    }
   } finally {
     await browser.close();
   }
@@ -142,7 +161,7 @@ try {
     form.set('deployment-name', deploymentName);
     if (env.SMOKE_TENANT) form.set('tenant-id', env.SMOKE_TENANT);
     form.set('data', new Blob([bpmn], { type: 'application/xml' }), 'smoke.bpmn');
-    required('SERVICE_AUTHORIZATION');
+    required(rehearsal ? 'OPERATOR_PASSWORD' : 'SERVICE_AUTHORIZATION');
     uploadAttempted = true;
     const deployment = await request(`${rest}/deployment/create`, { method: 'POST', form });
     deploymentId = deployment.id;
