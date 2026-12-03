@@ -14,6 +14,8 @@ module "postgresql_flexible" {
   pgsql_storage_mb     = var.pgsql_storage_mb
   pgsql_sku            = var.pgsql_sku
   create_mode          = var.pgsql_create_mode
+  #todo
+  # alliu wants me to take a look at disabling HA for perftest? or swapping branch back or something (above)
   high_availability    = var.high_availability
 
   common_tags          = var.common_tags
