@@ -35,7 +35,7 @@ variable "pgsql_storage_mb" {
 
 variable "pgsql_sku" {
   description = "SKU for Postgresql DB"
-  default     = "GP_Standard_D2s_v3"
+  default     = "GP_Standard_D2ds_v5"
 }
 
 variable "pgsql_server_configuration" {
