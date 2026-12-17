@@ -43,7 +43,7 @@ withPipeline(type, product, component) {
     loadVaultSecrets(vaultSecrets)
     disableSmokeTestSecrets()
 
-    before('build') {
+    def loadCamundaCredentials = { stage ->
         withAzureKeyvault(
             azureKeyVaultSecrets: secrets,
             keyVaultURLOverride: 'https://rpe-prod.vault.azure.net'
@@ -53,6 +53,8 @@ withPipeline(type, product, component) {
             echo 'Camunda EE credentials loaded for Gradle (CAMUNDA_NEXUS_USER / CAMUNDA_NEXUS_PASSWORD)'
         }
     }
+    before('build', loadCamundaCredentials)
+    before('pact-consumer-tests', loadCamundaCredentials)
 
     env.S2S_URL = "http://rpe-service-auth-provider-aat.service.core-compute-aat.internal"
     env.TASK_MANAGEMENT_API_URL = "http://wa-task-management-api-aat.service.core-compute-aat.internal"
