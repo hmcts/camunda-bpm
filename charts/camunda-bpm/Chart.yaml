@@ -1,11 +1,11 @@
 name: camunda-bpm
 home: https://github.com/hmcts/camunda-bpm
-version: 0.0.52
+version: 0.0.53
 description: Camunda bpm
 maintainers:
   - name: HMCTS Platform Operations team
 apiVersion: v2
 dependencies:
   - name: java
-    version: 6.1.1
+    version: 6.1.2
     repository: 'oci://hmctsprod.azurecr.io/helm'
